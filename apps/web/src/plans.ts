@@ -1,16 +1,18 @@
 import type { Plan, TeamOrderTerms } from "./api/client";
 
-export type Family = "plus" | "team";
+export type Family = "plus" | "go" | "pro" | "team";
 
 export const FAMILIES: { id: Family; label: string; hint: string }[] = [
-  { id: "plus", label: "Plus", hint: "官方 Plus" },
+  { id: "plus", label: "Plus", hint: "$20" },
+  { id: "go", label: "Go", hint: "$8" },
+  { id: "pro", label: "Pro", hint: "$100 / $200 / $500" },
   { id: "team", label: "Team", hint: "团队工作区" },
 ];
 
 export const PRO_TIERS: { id: Plan; label: string; hint: string }[] = [
-  { id: "pro_lite", label: "Standard", hint: "$100" },
-  { id: "pro", label: "More", hint: "$200" },
-  { id: "pro_max", label: "Max", hint: "$500" },
+  { id: "pro_lite", label: "Pro $100 (5x)", hint: "$100" },
+  { id: "pro", label: "Pro $200 (20x)", hint: "$200" },
+  { id: "pro_max", label: "Pro $500 (Max)", hint: "$500" },
 ];
 
 export const REGIONS: { code: string; label: string }[] = [
@@ -83,12 +85,15 @@ export function isProFamily(value: Plan): boolean {
 }
 
 export function familyOf(value: Plan): Family {
-  return value === "team" ? "team" : "plus";
+  if (value === "team") return "team";
+  if (value === "go") return "go";
+  if (isProFamily(value)) return "pro";
+  return "plus";
 }
 
 export function planLabel(value: string): string {
   const tier = PRO_TIERS.find((item) => item.id === value);
-  if (tier) return `Pro ${tier.label}`;
+  if (tier) return tier.label;
   const family = FAMILIES.find((item) => item.id === value);
   return family ? family.label : value;
 }

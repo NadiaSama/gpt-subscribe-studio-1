@@ -1,19 +1,19 @@
 import { Alert, Button, Group, NativeSelect, Paper, Stack, Stepper, Text, TextInput, Title } from "@mantine/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { createOrder, getOrder, getTeamBilling, getTeamOrderByKey, verifyOrder, type Order } from "../api/client";
+import { createOrder, getOrder, getTeamBilling, getTeamOrderByKey, verifyOrder, type Order, type Plan } from "../api/client";
 import { isSettled, isTeamOrderStorageAvailable, readTeamOrderReference, storeTeamOrderReference, type TeamOrderReference } from "../api/history";
 import { CheckoutLinkCard } from "../components/CheckoutLinkCard";
 import { OrderSummary, STATUS_LABELS } from "../components/OrderSummary";
 import { PlanPicker } from "../components/PlanPicker";
 import { SessionField } from "../components/SessionField";
-import { EMPTY_TEAM_DRAFT, teamDraftFromInput, teamOrderInput, type Family, type TeamDraft } from "../plans";
+import { EMPTY_TEAM_DRAFT, teamDraftFromInput, teamOrderInput, type TeamDraft } from "../plans";
 
 type Capability = { state: "checking" | "available" | "unavailable" } | { state: "error"; message: string };
 
 interface Props {
   onRecord: (order: Order) => void;
-  onPlan: (plan: Family) => void;
+  onPlan: (plan: Plan) => void;
 }
 
 function validateOrder(order: Order | undefined, reference: TeamOrderReference): asserts order is Order {

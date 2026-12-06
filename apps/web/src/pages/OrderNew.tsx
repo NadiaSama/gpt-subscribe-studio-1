@@ -6,6 +6,7 @@ import {
   createOrder,
   checkPromoEligibility,
   type Order,
+  type Plan,
   type PromoEligibility,
 } from "../api/client";
 import { readTeamOrderReference } from "../api/history";
@@ -13,7 +14,6 @@ import { CheckoutLinkCard } from "../components/CheckoutLinkCard";
 import { OrderSummary } from "../components/OrderSummary";
 import { PlanPicker } from "../components/PlanPicker";
 import { SessionField } from "../components/SessionField";
-import type { Family } from "../plans";
 import { TeamOrderNew } from "./TeamOrderNew";
 
 interface Props {
@@ -21,14 +21,15 @@ interface Props {
 }
 
 export function OrderNew({ onRecord }: Props) {
-  const [plan, setPlan] = useState<Family>(() => readTeamOrderReference() ? "team" : "plus");
+  const [plan, setPlan] = useState<Plan>(() => readTeamOrderReference() ? "team" : "plus");
   return plan === "team"
     ? <TeamOrderNew onRecord={onRecord} onPlan={setPlan} />
-    : <PlusOrderNew onRecord={onRecord} onPlan={setPlan} />;
+    : <PersonalOrderNew plan={plan} onRecord={onRecord} onPlan={setPlan} />;
 }
 
-function PlusOrderNew({ onRecord, onPlan }: Props & { onPlan: (plan: Family) => void }) {
-  const plan = "plus";
+type PersonalPlan = Exclude<Plan, "team">;
+
+function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPlan; onPlan: (plan: Plan) => void }) {
   const [country, setCountry] = useState("");
   const [session, setSession] = useState("");
   const [sessionLoginId, setSessionLoginId] = useState("");
@@ -74,7 +75,7 @@ function PlusOrderNew({ onRecord, onPlan }: Props & { onPlan: (plan: Family) => 
         billing_country: country,
         session,
         session_login_id: sessionLoginId || undefined,
-        promo_campaign_id: promoCampaignId,
+        promo_campaign_id: plan === "plus" ? promoCampaignId : "",
       });
       if (created.plan !== plan) throw new Error("返回的订单套餐与所选套餐不符。");
       setOrder(created);
@@ -106,7 +107,15 @@ function PlusOrderNew({ onRecord, onPlan }: Props & { onPlan: (plan: Family) => 
           {step === 0 && (
             <Stack gap="lg">
               <PlanPicker
-                plan={plan} onPlan={onPlan}
+                plan={plan}
+                onPlan={(nextPlan) => {
+                  onPlan(nextPlan);
+                  if (nextPlan !== "plus") {
+                    setPromo(null);
+                    setPromoCampaignId("");
+                    setPromoError(null);
+                  }
+                }}
                 country={country}
                 onCountry={setCountry}
                 disabled={busy}
@@ -127,7 +136,7 @@ function PlusOrderNew({ onRecord, onPlan }: Props & { onPlan: (plan: Family) => 
                   setPromoCampaignId("");
                   setPromoError(null);
                 }} />
-              <Paper withBorder p="md" radius="md">
+              {plan === "plus" && <Paper withBorder p="md" radius="md">
                 <Stack gap="sm">
                   <Group justify="space-between" align="center">
                     <Text fw={600}>Plus 优惠资格</Text>
@@ -189,7 +198,7 @@ function PlusOrderNew({ onRecord, onPlan }: Props & { onPlan: (plan: Family) => 
                     <Text size="xs" c="dimmed">检测会通过服务端配置的代理读取账号活动；不会创建结账。</Text>
                   )}
                 </Stack>
-              </Paper>
+              </Paper>}
               <Text size="xs" c="dimmed">
                 仅提取链接模式：只向 ChatGPT 创建结账会话并返回官方付款链接，不执行后续服务端绑卡与扣款流程。
               </Text>
