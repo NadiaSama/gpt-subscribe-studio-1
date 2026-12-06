@@ -1,11 +1,12 @@
 import { Alert, Button, Group, NativeSelect, Paper, Stack, Stepper, Text, TextInput, Title } from "@mantine/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { createOrder, getOrder, getTeamBilling, getTeamOrderByKey, verifyOrder, type Order, type Plan } from "../api/client";
-import { isSettled, isTeamOrderStorageAvailable, readTeamOrderReference, storeTeamOrderReference, type TeamOrderReference } from "../api/history";
+import { createOrder, getOrder, getTeamBilling, getTeamOrderByKey, verifyOrder, type Order, type Plan, type ProtocolPayResult } from "../api/client";
+import { SUCCESS_STATUSES, isSettled, isTeamOrderStorageAvailable, readTeamOrderReference, storeTeamOrderReference, type TeamOrderReference } from "../api/history";
 import { CheckoutLinkCard } from "../components/CheckoutLinkCard";
 import { OrderSummary, STATUS_LABELS } from "../components/OrderSummary";
 import { PlanPicker } from "../components/PlanPicker";
+import { ProtocolPayPanel } from "../components/ProtocolPayPanel";
 import { SessionField } from "../components/SessionField";
 import { EMPTY_TEAM_DRAFT, teamDraftFromInput, teamOrderInput, type TeamDraft } from "../plans";
 
@@ -39,6 +40,8 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
   // Credentials are document-local; a restored 404 requires explicit re-entry.
   const attemptCredential = useRef<string | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
+  const [protocolBusy, setProtocolBusy] = useState(false);
+  const [protocolResult, setProtocolResult] = useState<ProtocolPayResult | null>(null);
   const currentOrderId = useRef<string | null>(null);
   const epoch = useRef(0);
   const mounted = useRef(false);
@@ -86,7 +89,7 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
   }, [onRecord]);
 
   function reset() {
-    if (busy) return;
+    if (busy || protocolBusy) return;
     epoch.current += 1;
     request.current = null;
     currentOrderId.current = null;
@@ -96,6 +99,8 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
     setSession("");
     setSessionLoginId("");
     setOrder(null);
+    setProtocolBusy(false);
+    setProtocolResult(null);
     setError("");
     setBusy(false);
   }
@@ -183,16 +188,20 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
     }
   }
 
+  const settled = Boolean(order && (connector ? isSettled(order.status) : SUCCESS_STATUSES.includes(order.status)));
   const configuring = !order && !restore;
-  const step = configuring ? 0 : 1;
+  const step = settled ? 2 : configuring ? 0 : 1;
   const generation = epoch.current;
+  const protocolResumeAllowed = protocolResult?.state === "pending" && protocolResult.resume_allowed === true
+    && (protocolResult.stage === "setup" || protocolResult.stage === "payment");
   return (
     <form onSubmit={submit} noValidate>
-      <div className="order-layout">
+      <div className={`order-layout${order && !connector && !settled ? " order-layout--split" : ""}`}>
         <Paper className="order-main" withBorder p="lg" radius="md">
           <Stepper active={step} size="sm" mb="lg" allowNextStepsSelect={false}>
             <Stepper.Step label="配置订单" description="session、工作区与席位" />
-            <Stepper.Step label="付款链接" description="复制或打开结账页" />
+            <Stepper.Step label="提链 / 付款" description="复制链接或协议直付" />
+            <Stepper.Step label="结果" description="工作区开通状态" />
           </Stepper>
           <Stack gap="md">
             {configuring && <>
@@ -262,9 +271,35 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
             </Group>}
           </Stack>
         </Paper>
+        {order && !connector && !settled && (
+          <div className="order-payment">
+            <ProtocolPayPanel
+              key={order.id}
+              plan="team"
+              orderId={order.id}
+              bindBeforePay
+              sessionEmail={order.session_email}
+              country={order.billing_country}
+              amount={order.amount}
+              currency={order.currency}
+              quotationError={order.quote_error}
+              checkoutUrl={order.checkout_url}
+              submissionDisabled={isSettled(order.status) || order.status === "refunded"
+                || (!["awaiting_payment", "pending_checkout"].includes(order.status) && !protocolResumeAllowed)}
+              disabled={busy}
+              onBusyChange={setProtocolBusy}
+              onDone={(out) => {
+                setProtocolResult(out);
+                if (out.order && out.order.id === currentOrderId.current) {
+                  acceptOrder(out.order);
+                }
+              }}
+            />
+          </div>
+        )}
         <div className="order-side">
           <OrderSummary plan="team" country={draft.billing_country} teamDraft={restore?.id ? undefined : draft} order={order} />
-          {attempt && <Button type="button" mt="xs" variant="subtle" disabled={busy} onClick={reset}>重新开始</Button>}
+          {attempt && <Button type="button" mt="xs" variant="subtle" disabled={busy || protocolBusy} onClick={reset}>重新开始</Button>}
         </div>
       </div>
     </form>

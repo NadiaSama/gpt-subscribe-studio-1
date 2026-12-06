@@ -8,6 +8,7 @@ import {
   type BindAndPayProtocolInput,
   type BindAndPayProtocolResult,
   type BillingInput,
+  type Plan,
   type ProtocolPayResult,
   type CardPayload,
 } from "../api/client";
@@ -17,7 +18,7 @@ import { checkoutTelemetryForOrder, type CheckoutTelemetryClient } from "../card
 
 interface Props {
   orderId: string;
-  plan?: "plus" | "team";
+  plan?: Plan;
   initialResult?: BindAndPayProtocolResult | null;
   country: string;
   sessionEmail?: string | null;

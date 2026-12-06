@@ -20,12 +20,12 @@ import { useEffect, useState } from "react";
 import { CheckoutLinkCard } from "./CheckoutLinkCard";
 import { PlusProtocolPayPanel } from "./PlusProtocolPayPanel";
 
-import { formatAmount, payProtocol, type BillingInput, type BindAndPayProtocolResult, type ProtocolPayResult } from "../api/client";
+import { formatAmount, payProtocol, type BillingInput, type BindAndPayProtocolResult, type Plan, type ProtocolPayResult } from "../api/client";
 import { randomBillingExample } from "../card-payment/billingExamples";
 
 interface Props {
   orderId: string;
-  plan?: "plus" | "team";
+  plan?: Plan;
   initialResult?: BindAndPayProtocolResult | null;
   bindBeforePay?: boolean;
   submissionDisabled?: boolean;

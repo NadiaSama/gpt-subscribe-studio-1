@@ -1,6 +1,6 @@
 import { Alert, Button, Group, Paper, Select, Stack, Stepper, Text } from "@mantine/core";
 import { IconAlertCircle } from "@tabler/icons-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 
 import {
   createOrder,
@@ -8,11 +8,14 @@ import {
   type Order,
   type Plan,
   type PromoEligibility,
+  type ProtocolPayResult,
 } from "../api/client";
-import { readTeamOrderReference } from "../api/history";
+import { SUCCESS_STATUSES, isSettled, readTeamOrderReference } from "../api/history";
 import { CheckoutLinkCard } from "../components/CheckoutLinkCard";
 import { OrderSummary } from "../components/OrderSummary";
 import { PlanPicker } from "../components/PlanPicker";
+import { ProtocolPayPanel } from "../components/ProtocolPayPanel";
+import { ResultPanel } from "../components/ResultPanel";
 import { SessionField } from "../components/SessionField";
 import { TeamOrderNew } from "./TeamOrderNew";
 
@@ -34,23 +37,38 @@ function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPl
   const [session, setSession] = useState("");
   const [sessionLoginId, setSessionLoginId] = useState("");
   const [order, setOrder] = useState<Order | null>(null);
+  const currentOrderId = useRef<string | null>(null);
+  currentOrderId.current = order?.id || null;
+  const [result, setResult] = useState<Order | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [promo, setPromo] = useState<PromoEligibility | null>(null);
   const [promoCampaignId, setPromoCampaignId] = useState("");
   const [promoBusy, setPromoBusy] = useState(false);
   const [promoError, setPromoError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const step = order ? 1 : 0;
+  const [protocolBusy, setProtocolBusy] = useState(false);
+  const [protocolResult, setProtocolResult] = useState<ProtocolPayResult | null>(null);
+  const protocolResumeAllowed = protocolResult?.state === "pending" && protocolResult.resume_allowed === true
+    && (protocolResult.stage === "setup" || protocolResult.stage === "payment");
+  const step = result ? 2 : order ? 1 : 0;
+
+  function finish(next: Order) {
+    setResult(next);
+    onRecord(next);
+  }
 
   function reset() {
-    if (busy) return;
+    if (busy || protocolBusy) return;
     setOrder(null);
+    setResult(null);
     setSession("");
     setSessionLoginId("");
     setError(null);
     setPromo(null);
     setPromoCampaignId("");
     setPromoError(null);
+    setProtocolBusy(false);
+    setProtocolResult(null);
     const url = new URL(window.location.href);
     url.searchParams.delete("setup_order");
     window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
@@ -58,7 +76,7 @@ function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPl
 
   async function submit(event: React.FormEvent) {
     event.preventDefault();
-    if (busy || order) return;
+    if (busy || protocolBusy || order) return;
     setError(null);
     setBusy(true);
     try {
@@ -83,25 +101,28 @@ function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPl
       setSession("");
       setSessionLoginId("");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "提取付款链接失败");
+      setError(err instanceof Error ? err.message : "创建结账失败");
     } finally {
       setBusy(false);
     }
   }
 
-  const errorAlert = error ? (
+  const errorAlert = error && step < 2 ? (
     <Alert mt="md" color="red" variant="light" icon={<IconAlertCircle size={18} />} role="alert">
       {error}
     </Alert>
   ) : null;
 
+  const protocolExit = (order?.billing?.country || order?.billing_country || country || "").toUpperCase() || undefined;
+
   return (
     <form onSubmit={submit}>
-      <div className="order-layout">
+      <div className={`order-layout${step === 1 && order ? " order-layout--split" : ""}`}>
         <Paper className="order-main" withBorder p="lg" radius="md">
           <Stepper active={step} size="sm" mb="lg" allowNextStepsSelect={false}>
             <Stepper.Step label="配置订单" description="session、套餐、地区" />
-            <Stepper.Step label="付款链接" description="复制或打开结账页" />
+            <Stepper.Step label="提链 / 付款" description="复制链接或直接填卡" />
+            <Stepper.Step label="结果" description="开通状态" />
           </Stepper>
 
           {step === 0 && (
@@ -200,7 +221,7 @@ function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPl
                 </Stack>
               </Paper>}
               <Text size="xs" c="dimmed">
-                仅提取链接模式：只向 ChatGPT 创建结账会话并返回官方付款链接，不执行后续服务端绑卡与扣款流程。
+                创建结账后会同时提供「官方付款链接（可复制/手动打开）」和「协议填卡直付面板」，你可以自由选择直接填卡测试或手动打开链接付款。
               </Text>
             </Stack>
           )}
@@ -214,11 +235,16 @@ function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPl
                   结账已创建，但上游未返回可用的付款链接（订单号：{order.id}）。
                 </Alert>
               )}
-              <Group justify="flex-end">
-                <Button type="button" variant="light" onClick={reset}>
-                  再提取一单
-                </Button>
-              </Group>
+              <Text size="xs" c="dimmed">
+                可直接复制上方链接在已登录同账号的浏览器手动付款，或在右侧面板填卡与账单地址测试协议自动付款。
+              </Text>
+            </Stack>
+          )}
+
+          {step === 2 && result && (
+            <Stack gap="md">
+              {result.checkout_url && <CheckoutLinkCard url={result.checkout_url} />}
+              <ResultPanel order={result} protocolOnly onReset={reset} />
             </Stack>
           )}
 
@@ -226,18 +252,50 @@ function PersonalOrderNew({ plan, onRecord, onPlan }: Props & { plan: PersonalPl
           {step === 0 && (
             <Group mt="md" justify="flex-end">
               <Button type="submit" size="md" loading={busy}>
-                提取付款链接
+                创建结账（提取链接）
               </Button>
             </Group>
           )}
         </Paper>
 
+        {step === 1 && order && (
+          <div className="order-payment">
+            <Stack gap="md">
+              <ProtocolPayPanel
+                key={order.id}
+                plan={plan}
+                orderId={order.id}
+                bindBeforePay
+                submissionDisabled={isSettled(order.status) || order.status === "refunded"
+                  || (order.status !== "awaiting_payment" && !protocolResumeAllowed)}
+                sessionEmail={order.session_email}
+                country={order.billing_country || country}
+                amount={order.amount}
+                currency={order.currency}
+                quotationError={order.quote_error}
+                exitLabel={protocolExit}
+                checkoutUrl={order.checkout_url}
+                disabled={busy}
+                onBusyChange={setProtocolBusy}
+                onDone={(out) => {
+                  const latest = out.order;
+                  if (!latest || latest.id !== currentOrderId.current) return;
+                  setProtocolResult(out);
+                  setOrder((current) => current?.id === latest.id ? latest : current);
+                  onRecord(latest);
+                  if (latest.subscription?.active || SUCCESS_STATUSES.includes(latest.status)) finish(latest);
+                }}
+              />
+            </Stack>
+          </div>
+        )}
+
         <div className="order-side">
           <OrderSummary plan={plan} country={country} order={order} />
-          {order && (
+          {order && step < 2 && (
             <Stack gap="xs" mt="xs">
               <Text size="xs" c="dimmed">想换账号、套餐或地区？点击「重新开始」。</Text>
-              <Button type="button" variant="subtle" disabled={busy} onClick={reset}>重新开始</Button>
+              <Button type="button" variant="subtle" disabled={busy || protocolBusy} onClick={reset}>重新开始</Button>
             </Stack>
           )}
         </div>
