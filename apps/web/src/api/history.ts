@@ -7,6 +7,7 @@ export interface HistoryRecord {
   country: string;
   amount?: string | null;
   currency?: string | null;
+  checkout_url?: string | null;
   status: string;
   error?: string | null;
   at: number;
@@ -116,6 +117,7 @@ export function recordOrder(order: Order): HistoryRecord[] {
     country: order.billing_country,
     amount: order.amount,
     currency: order.currency,
+    checkout_url: order.checkout_url,
     status: order.status,
     error: normalizeHistoryError(order.last_error),
     at: Date.now(),
