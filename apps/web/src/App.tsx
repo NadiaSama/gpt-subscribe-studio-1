@@ -24,7 +24,7 @@ export function App() {
         <div>
           <Title order={2}>gpt-subscribe-studio</Title>
           <Text size="sm" c="dimmed">
-            Plus 和 Team 使用服务端协议支付。订单阶段、付款结果与工作区开通状态以服务端核验为准。
+            仅提取 ChatGPT 结账付款链接，不执行后续服务端付款流程。
           </Text>
         </div>
         <Group gap="xs">
@@ -44,14 +44,14 @@ export function App() {
       <Tabs defaultValue="order" keepMounted>
         <Tabs.List mb="lg">
           <Tabs.Tab value="order" leftSection={<IconReceipt size={16} />}>
-            开通
+            提取链接
           </Tabs.Tab>
           <Tabs.Tab
             value="history"
             leftSection={<IconHistory size={16} />}
             rightSection={history.length ? <Badge size="xs" variant="light">{history.length}</Badge> : null}
           >
-            开通记录
+            提取记录
           </Tabs.Tab>
           <Tabs.Tab value="proxy" leftSection={<IconNetwork size={16} />}>
             代理设置

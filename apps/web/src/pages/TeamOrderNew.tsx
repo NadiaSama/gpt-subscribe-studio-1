@@ -1,13 +1,11 @@
 import { Alert, Button, Group, NativeSelect, Paper, Stack, Stepper, Text, TextInput, Title } from "@mantine/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { createOrder, getBindAndPayProtocol, getOrder, getTeamBilling, getTeamOrderByKey, verifyOrder,
-  type BindAndPayProtocolResult, type Order, type ProtocolPayResult } from "../api/client";
-import { SUCCESS_STATUSES, isSettled, isTeamOrderStorageAvailable, readTeamOrderReference, storeTeamOrderReference, type TeamOrderReference } from "../api/history";
-import { protocolPostReady } from "../card-payment/protocolBind";
+import { createOrder, getOrder, getTeamBilling, getTeamOrderByKey, verifyOrder, type Order } from "../api/client";
+import { isSettled, isTeamOrderStorageAvailable, readTeamOrderReference, storeTeamOrderReference, type TeamOrderReference } from "../api/history";
+import { CheckoutLinkCard } from "../components/CheckoutLinkCard";
 import { OrderSummary, STATUS_LABELS } from "../components/OrderSummary";
 import { PlanPicker } from "../components/PlanPicker";
-import { ProtocolPayPanel } from "../components/ProtocolPayPanel";
 import { SessionField } from "../components/SessionField";
 import { EMPTY_TEAM_DRAFT, teamDraftFromInput, teamOrderInput, type Family, type TeamDraft } from "../plans";
 
@@ -31,18 +29,6 @@ function validateOrder(order: Order | undefined, reference: TeamOrderReference):
   }
 }
 
-function validateProtocol(result: ProtocolPayResult, reference: TeamOrderReference): asserts result is BindAndPayProtocolResult & { order: Order } {
-  if (!result || typeof result.state !== "string" || !result.state || !["setup", "sync", "checkout", "payment"].includes(result.stage || "")) {
-    throw new Error("协议状态响应无效，请重新查询协议状态。");
-  }
-  if (!result.order) throw new Error("协议状态缺少订单回执，请重新查询协议状态。");
-  validateOrder(result.order, reference);
-}
-
-function teamComplete(order: Order): boolean {
-  return SUCCESS_STATUSES.includes(order.status);
-}
-
 export function TeamOrderNew({ onRecord, onPlan }: Props) {
   const [restore, setRestore] = useState(readTeamOrderReference);
   const [attempt, setAttempt] = useState<TeamOrderReference | null>(restore);
@@ -53,10 +39,6 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
   // Credentials are document-local; a restored 404 requires explicit re-entry.
   const attemptCredential = useRef<string | null>(null);
   const [order, setOrder] = useState<Order | null>(null);
-  const [protocolResult, setProtocolResult] = useState<BindAndPayProtocolResult | null>(null);
-  const [protocolChecked, setProtocolChecked] = useState(false);
-  const [protocolBusy, setProtocolBusy] = useState(false);
-  const protocolBusyRef = useRef(false);
   const currentOrderId = useRef<string | null>(null);
   const epoch = useRef(0);
   const mounted = useRef(false);
@@ -97,15 +79,14 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
   const acceptOrder = useCallback((next: Order) => {
     currentOrderId.current = next.id;
     setOrder(next);
-    const finished = next.checkout_flow === "protocol" ? teamComplete(next) : isSettled(next.status);
-    if (finished && recorded.current !== `${next.id}:${next.status}`) {
-      recorded.current = `${next.id}:${next.status}`;
+    if (recorded.current !== `${next.id}:${next.status}:${next.checkout_url ?? ""}`) {
+      recorded.current = `${next.id}:${next.status}:${next.checkout_url ?? ""}`;
       onRecord(next);
     }
   }, [onRecord]);
 
   function reset() {
-    if (protocolBusyRef.current) return;
+    if (busy) return;
     epoch.current += 1;
     request.current = null;
     currentOrderId.current = null;
@@ -115,9 +96,6 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
     setSession("");
     setSessionLoginId("");
     setOrder(null);
-    setProtocolResult(null);
-    setProtocolChecked(false);
-    setProtocolBusy(false);
     setError("");
     setBusy(false);
   }
@@ -138,7 +116,7 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
     setError("");
   }
 
-  const updateOrder = useCallback(async (send: () => Promise<Order | undefined>, reference: TeamOrderReference, signal?: AbortSignal) => {
+  const updateOrder = useCallback(async (send: () => Promise<Order | undefined>, reference: TeamOrderReference) => {
     // Reset/unmount invalidates the token, including a successful but late response.
     if (request.current) return;
     const token = Symbol();
@@ -159,21 +137,6 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
       validateOrder(next, reference);
       const confirmed = { id: next.id, key: reference.key, flow: next.checkout_flow ?? "connector" } as const;
       rememberAttempt(confirmed);
-      let status: BindAndPayProtocolResult | null = null;
-      if (confirmed.flow === "protocol") {
-        try {
-          status = await getBindAndPayProtocol(next.id, signal);
-          if (request.current !== token) return;
-          validateProtocol(status, confirmed);
-          if (status.order) next = status.order;
-        } catch (err) {
-          if (request.current !== token) return;
-          status = null;
-          setError(err instanceof Error ? err.message : "协议状态读取失败，请查询协议状态。");
-        }
-      }
-      setProtocolResult(status);
-      setProtocolChecked(Boolean(status));
       acceptOrder(next);
       setRestore(null);
       setSession("");
@@ -195,7 +158,7 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
     const { signal } = controller;
     void updateOrder(() => restore.draft
       ? getTeamOrderByKey(restore.key, signal, restore.flow ?? "connector")
-      : getOrder(restore.id, { idempotencyKey: restore.key, signal }), restore, signal);
+      : getOrder(restore.id, { idempotencyKey: restore.key, signal }), restore);
     const pending = request.current;
     return () => {
       controller.abort();
@@ -220,34 +183,16 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
     }
   }
 
-  function protocolDone(result: ProtocolPayResult, id: string, generation: number) {
-    if (currentOrderId.current !== id || epoch.current !== generation) return;
-    const reference = { id, flow: "protocol" } as const;
-    try { validateProtocol(result, reference); }
-    catch (err) {
-      setProtocolChecked(false);
-      setError(err instanceof Error ? err.message : "协议状态响应无效。");
-      return;
-    }
-    setProtocolResult(result);
-    setProtocolChecked(true);
-    setError("");
-    // Only this order's active/delivered receipt completes Team, never PI or subscription wording alone.
-    acceptOrder(result.order);
-  }
-
-  const settled = Boolean(order && (connector ? isSettled(order.status) : teamComplete(order)));
   const configuring = !order && !restore;
-  const step = settled ? 2 : configuring ? 0 : 1;
+  const step = configuring ? 0 : 1;
   const generation = epoch.current;
   return (
     <form onSubmit={submit} noValidate>
-      <div className={`order-layout${order && !connector && !settled ? " order-layout--split" : ""}`}>
+      <div className="order-layout">
         <Paper className="order-main" withBorder p="lg" radius="md">
           <Stepper active={step} size="sm" mb="lg" allowNextStepsSelect={false}>
             <Stepper.Step label="配置订单" description="session、工作区与席位" />
-            <Stepper.Step label={connector ? "官方结账" : "协议支付"} description={connector ? "在服务商页面付款" : "卡片与真实账单"} />
-            <Stepper.Step label="结果" description="工作区开通状态" />
+            <Stepper.Step label="付款链接" description="复制或打开结账页" />
           </Stepper>
           <Stack gap="md">
             {configuring && <>
@@ -291,11 +236,16 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
             {order && attempt && (connector
               ? <TeamCheckout order={order} available={capability.state === "available"} busy={busy}
                   onVerify={() => void updateOrder(() => verifyOrder(order.id, { idempotencyKey: attempt.key }), attempt)} />
-              : <Stack gap="sm" role="status" aria-live="polite">
-                  <Title order={4}>{settled ? "Team 工作区已开通" : STATUS_LABELS[order.status] ?? order.status}</Title>
-                  {order.subscription?.active && order.subscription.expires_at && <Text size="sm">到期时间 {order.subscription.expires_at}</Text>}
-                  {order.last_error && !settled && <Alert color="red">{order.last_error}</Alert>}
-                  {!settled && <Text size="sm">核对报价后提交付款；结果待确认时使用「查询协议状态」。</Text>}
+              : <Stack gap="md">
+                  {order.checkout_url ? (
+                    <CheckoutLinkCard url={order.checkout_url} />
+                  ) : (
+                    <Alert color="yellow">结账已创建，但上游未返回可用的付款链接（订单号：{order.id}）。</Alert>
+                  )}
+                  {order.last_error && <Alert color="red">{order.last_error}</Alert>}
+                  <Group justify="flex-end">
+                    <Button type="button" variant="light" onClick={reset}>再提取一单</Button>
+                  </Group>
                 </Stack>)}
             {error && <Alert color="red" role="alert">{error}</Alert>}
             {restore && error && <Group>
@@ -312,24 +262,9 @@ export function TeamOrderNew({ onRecord, onPlan }: Props) {
             </Group>}
           </Stack>
         </Paper>
-        {order && !connector && !settled && <div className="order-payment">
-          <ProtocolPayPanel key={order.id} plan="team" orderId={order.id} bindBeforePay
-            initialResult={protocolResult} sessionEmail={order.session_email}
-            country={order.billing_country} amount={order.amount} currency={order.currency} quotationError={order.quote_error}
-            submissionDisabled={!protocolChecked || !protocolPostReady(protocolResult)
-              || isSettled(order.status) || order.status === "refunded"
-              || (!["awaiting_payment", "pending_checkout"].includes(order.status) && protocolResult?.resume_allowed !== true)}
-            disabled={busy}
-            onBusyChange={(value) => {
-              if (currentOrderId.current !== order.id || epoch.current !== generation) return;
-              protocolBusyRef.current = value;
-              setProtocolBusy(value);
-            }}
-            onDone={(out) => protocolDone(out, order.id, generation)} />
-        </div>}
         <div className="order-side">
           <OrderSummary plan="team" country={draft.billing_country} teamDraft={restore?.id ? undefined : draft} order={order} />
-          {attempt && <Button type="button" mt="xs" variant="subtle" disabled={protocolBusy} onClick={reset}>{settled ? "再开通一单" : "重新开始"}</Button>}
+          {attempt && <Button type="button" mt="xs" variant="subtle" disabled={busy} onClick={reset}>重新开始</Button>}
         </div>
       </div>
     </form>
