@@ -111,15 +111,28 @@ _FALLBACK_CHAIN = {
 }
 
 
+_KNOWN_FALLBACKS = {
+    "chrome": ("chrome146", "chrome145", "chrome142", "chrome136", "chrome133a"),
+    "firefox": ("firefox147", "firefox144", "firefox135", "firefox133"),
+}
+
+
 def nearest_transport(impersonate: str) -> str | None:
     """宽松模式专用：沿版本链找一个本运行库可用的最近预设。"""
     current = impersonate
     for _ in range(32):
         current = _FALLBACK_CHAIN.get(current)
         if current is None:
-            return None
+            break
         if _native_available(current):
             return current
+    match = re.fullmatch(r"(chrome|firefox)(\d{1,3})a?", str(impersonate))
+    if match:
+        family, major = match.group(1), int(match.group(2))
+        for candidate in _KNOWN_FALLBACKS.get(family, ()):
+            cand_major = int(re.sub(r"\D+", "", candidate))
+            if cand_major <= major and _native_available(candidate):
+                return candidate
     return None
 
 
@@ -184,15 +197,38 @@ MAX_TLS_CHROME_MAJOR = 150
 def clamp_chromium_major(identity: dict[str, Any]) -> dict[str, Any]:
     """Pin UA and Client Hints to a major the native TLS preset can serve.
 
-    A session recorded on a newer Chrome makes UA, Client Hints and the TLS
-    fingerprint disagree, which Sentinel rejects outright; clamping keeps all
-    three self-consistent.
+    A session recorded on a newer Chrome or Firefox makes UA, Client Hints and
+    the TLS fingerprint disagree, which Sentinel rejects outright; clamping
+    keeps all three self-consistent.
     """
     ua = str(identity.get("ua") or "")
-    match = re.search(r"(?:Chrome|Chromium)/(\d+)", ua)
-    if not match or int(match.group(1)) <= MAX_TLS_CHROME_MAJOR:
+    ff_match = re.search(r"Firefox/(\d+)", ua)
+    if ff_match:
+        recorded_major = int(ff_match.group(1))
+        target = f"firefox{recorded_major}"
+        if permissive_mode() and not _native_available(target):
+            fallback = nearest_transport(target)
+            if fallback:
+                major = int(re.sub(r"\D+", "", fallback))
+                ua = re.sub(r"rv:\d+(?:\.\d+)*", f"rv:{major}.0", ua)
+                ua = re.sub(r"Firefox/[\d.]+", f"Firefox/{major}.0", ua)
+                identity["ua"] = ua
         return identity
-    major = MAX_TLS_CHROME_MAJOR
+
+    match = re.search(r"(?:Chrome|Chromium)/(\d+)", ua)
+    if not match:
+        return identity
+    recorded_major = int(match.group(1))
+    major = recorded_major
+    if recorded_major > MAX_TLS_CHROME_MAJOR:
+        major = MAX_TLS_CHROME_MAJOR
+    target = "chrome133a" if major == 133 else f"chrome{major}"
+    if permissive_mode() and not _native_available(target):
+        fallback = nearest_transport(target)
+        if fallback:
+            major = int(re.sub(r"\D+", "", fallback))
+    if major == recorded_major:
+        return identity
     identity["ua"] = re.sub(r"(Chrome|Chromium)/[\d.]+", lambda m: f"{m.group(1)}/{major}.0.0.0", ua)
     hints = dict(identity.get("client_hints") or {})
     for key in ("sec-ch-ua", "sec-ch-ua-full-version-list"):

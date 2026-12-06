@@ -24,6 +24,12 @@ def _bootstrap_paths() -> None:
         text = str(path)
         if path.is_dir() and text not in sys.path:
             sys.path.insert(0, text)
+    node_modules = ROOT / "node_modules"
+    if node_modules.is_dir():
+        existing = os.environ.get("NODE_PATH", "")
+        parts = [p for p in existing.split(os.pathsep) if p]
+        if str(node_modules) not in parts:
+            os.environ["NODE_PATH"] = os.pathsep.join([str(node_modules), *parts])
 
 
 def build_local_app(web_dir: Path):
@@ -50,6 +56,7 @@ def main() -> None:
 
     if args.fake:
         os.environ["GSS_USE_FAKE"] = "1"
+    os.environ.setdefault("GSS_BROWSER_IDENTITY_MODE", "permissive")
 
     os.chdir(ROOT)
     _bootstrap_paths()
