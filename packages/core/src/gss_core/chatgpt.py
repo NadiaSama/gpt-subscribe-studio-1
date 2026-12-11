@@ -576,6 +576,7 @@ class ChatGPTClient:
     _refresh_outcome: str = field(default="not_attempted", repr=False)
     _refresh_status: int = field(default=0, repr=False)
     session_refreshed: bool = field(default=False, repr=False)
+    _refreshed_expires: str = field(default="", repr=False)
     _managed_cookie_names: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
@@ -762,11 +763,14 @@ class ChatGPTClient:
 
     def export_session(self) -> str:
         """Transfer renewed credentials between order stages in memory only."""
-        return json.dumps({
+        exported: Dict[str, Any] = {
             "accessToken": self.access_token, "sessionToken": self.session_token,
             "deviceId": self.device_id, "sessionId": self.oai_session_id,
             "cookies": dict(self.extra_cookies), "fingerprint": self.browser_identity,
-        }, ensure_ascii=False)
+        }
+        if self._refreshed_expires:
+            exported["expires"] = self._refreshed_expires
+        return json.dumps(exported, ensure_ascii=False)
 
     def _sync_identity_headers(self) -> None:
         if self._http is None:
@@ -857,6 +861,9 @@ class ChatGPTClient:
             return False
         self.access_token = token
         self.account_id = jwt_account_id(token)
+        expires = payload.get("expires")
+        if isinstance(expires, str) and expires.strip():
+            self._refreshed_expires = expires.strip()
         self._merge_cookies()
         self._refresh_outcome = "ok"
         self.session_refreshed = True

@@ -11,7 +11,7 @@ from gss_core import install_logging_filter
 from gss_core.config import load_settings, missing_upstreams, use_fake_adapters
 from gss_core.proxies import GatewayStore
 
-from .routers import checkout_link, events, orders, promo, proxies, saved_cards, protocol_cards, session_logins
+from .routers import checkout_link, checkout_service, events, orders, promo, proxies, saved_cards, protocol_cards, session_logins
 
 __version__ = "0.1.0"
 
@@ -40,6 +40,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(orders.router)
     app.include_router(checkout_link.router)
+    app.include_router(checkout_service.router)
     app.include_router(saved_cards.router)
     app.include_router(protocol_cards.router)
     app.include_router(promo.router)
