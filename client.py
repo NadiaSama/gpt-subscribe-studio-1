@@ -126,8 +126,11 @@ class StudioClient:
         seat_quantity: Optional[int] = None,
         price_interval: str = "month",
         proxy: Optional[str] = None,
+        callback_url: Optional[str] = None,
+        callback_headers: Optional[Dict[str, str]] = None,
+        callback_metadata: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
-        """调用 POST /api/checkout-link 生成付款链接，并在会话刷新时返回 new_session（JSON 对象）。"""
+        """调用 POST /api/checkout-link：未传 callback_url 时同步返回付款链接，传入时返回 202 任务受理信息。"""
         payload: Dict[str, Any] = {
             "session": session,
             "country": country,
@@ -142,6 +145,12 @@ class StudioClient:
             payload["seat_quantity"] = seat_quantity
         if proxy:
             payload["proxy"] = proxy
+        if callback_url:
+            payload["callback_url"] = callback_url
+        if callback_headers:
+            payload["callback_headers"] = callback_headers
+        if callback_metadata is not None:
+            payload["callback_metadata"] = callback_metadata
         return self._request("POST", "/api/checkout-link", json_body=payload)
 
 
@@ -229,10 +238,23 @@ def _build_parser() -> argparse.ArgumentParser:
     p_link.add_argument("--seat-quantity", type=int, default=None, help="席位数（Team 仅支持 1）")
     p_link.add_argument("--price-interval", choices=["month", "year"], default="month", help="计费周期")
     p_link.add_argument("--proxy", default=None, help="覆盖本次请求的出口代理")
+    p_link.add_argument("--callback-url", default=None, help="异步回调 URL；传入后接口立即返回 202，完成后 POST 结果到该地址")
+    p_link.add_argument(
+        "--callback-header",
+        action="append",
+        default=[],
+        metavar="KEY=VALUE",
+        help="回调时附带的自定义请求头，可重复传入（如 --callback-header Authorization='Bearer xxx'）",
+    )
+    p_link.add_argument(
+        "--callback-metadata",
+        default=None,
+        help="回调时原样透传的 JSON 对象字符串（如 '{\"order_id\":\"123\"}'）",
+    )
     p_link.add_argument(
         "--save-session",
         default=None,
-        help="若服务端刷新了 session，自动将 new_session（JSON 对象）写入该文件",
+        help="同步模式下若服务端刷新了 session，自动将 new_session（JSON 对象）写入该文件",
     )
     return parser
 
@@ -251,6 +273,23 @@ def main(
                 result = client.health()
             elif args.command == "checkout-link":
                 session_val = _load_session_arg(args.session, args.session_file)
+                cb_headers: Optional[Dict[str, str]] = None
+                if args.callback_header:
+                    cb_headers = {}
+                    for item in args.callback_header:
+                        if "=" not in item:
+                            raise ValueError(f"--callback-header 格式应为 KEY=VALUE: {item}")
+                        k, v = item.split("=", 1)
+                        cb_headers[k.strip()] = v.strip()
+                cb_metadata: Optional[Dict[str, Any]] = None
+                if args.callback_metadata:
+                    try:
+                        parsed_meta = json.loads(args.callback_metadata)
+                    except json.JSONDecodeError as exc:
+                        raise ValueError(f"--callback-metadata 不是有效 JSON: {exc}") from exc
+                    if not isinstance(parsed_meta, dict):
+                        raise ValueError("--callback-metadata 必须是 JSON 对象")
+                    cb_metadata = parsed_meta
                 result = client.checkout_link(
                     session=session_val,
                     country=args.country,
@@ -262,6 +301,9 @@ def main(
                     seat_quantity=args.seat_quantity,
                     price_interval=args.price_interval,
                     proxy=args.proxy,
+                    callback_url=args.callback_url,
+                    callback_headers=cb_headers,
+                    callback_metadata=cb_metadata,
                 )
                 if args.save_session and result.get("session_refreshed") and isinstance(result.get("new_session"), dict):
                     save_path = Path(args.save_session)

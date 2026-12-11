@@ -151,3 +151,55 @@ def test_cli_save_session_not_written_when_not_refreshed() -> None:
         assert out_data["session_refreshed"] is False
         assert out_data["new_session"] is None
         assert not saved_session.exists()
+
+
+def test_cli_callback_mode_returns_202_payload() -> None:
+    import threading
+
+    store.clear()
+    done = threading.Event()
+    captured: list[dict] = []
+
+    async def _fake_post(url: str, payload: dict, headers: dict) -> int:
+        captured.append({"url": url, "payload": payload, "headers": headers})
+        done.set()
+        return 200
+
+    orig_post = checkout_link_router._post_callback
+    checkout_link_router._post_callback = _fake_post
+    try:
+        with TestClient(create_app()) as app_client:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                out_file = Path(tmpdir) / "accepted.json"
+                rc = studio_client_mod.main(
+                    [
+                        "checkout-link",
+                        "--session",
+                        '{"accessToken":"fake-token"}',
+                        "--country",
+                        "US",
+                        "--plan",
+                        "plus",
+                        "--callback-url",
+                        "https://worker.example.com/cb",
+                        "--callback-header",
+                        "X-Secret=abc",
+                        "--callback-metadata",
+                        '{"biz_id":"b-1"}',
+                        "-o",
+                        str(out_file),
+                    ],
+                    http_client=app_client,
+                )
+                assert rc == 0
+                accepted = json.loads(out_file.read_text(encoding="utf-8"))
+                assert accepted["status"] == "pending"
+                assert accepted["job_id"]
+                assert accepted["callback_url"] == "https://worker.example.com/cb"
+
+                assert done.wait(timeout=5.0), "callback not delivered"
+                assert captured[0]["headers"]["X-Secret"] == "abc"
+                assert captured[0]["payload"]["status"] == "succeeded"
+                assert captured[0]["payload"]["metadata"] == {"biz_id": "b-1"}
+    finally:
+        checkout_link_router._post_callback = orig_post
