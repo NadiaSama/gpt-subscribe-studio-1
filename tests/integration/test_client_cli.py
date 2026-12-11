@@ -203,3 +203,90 @@ def test_cli_callback_mode_returns_202_payload() -> None:
                 assert captured[0]["payload"]["metadata"] == {"biz_id": "b-1"}
     finally:
         checkout_link_router._post_callback = orig_post
+
+
+def test_cli_e2e_encrypted_checkout_service_with_local_callback() -> None:
+    from gss_api.routers import checkout_service as cs_router
+
+    store.clear()
+    cs_router._reset_runtime_state()
+    test_key = "ab" * 32
+    orig_key = os.environ.get("CHECKOUT_SERVICE_KEY")
+    os.environ["CHECKOUT_SERVICE_KEY"] = test_key
+
+    refreshed_obj = {
+        "accessToken": "fresh-e2e-at",
+        "sessionToken": "fresh-e2e-st",
+        "deviceId": "dev-e2e",
+        "sessionId": "sid-e2e",
+        "cookies": {"__Secure-next-auth.session-token": "fresh-e2e-st"},
+        "fingerprint": {},
+    }
+
+    class _Pipeline:
+        async def create_checkout(self, **kwargs):
+            return CheckoutResult(
+                checkout_url="https://chatgpt.com/checkout/openai_llc/oaics_e2e_test_1",
+                plan=kwargs["plan"],
+                currency="USD",
+                amount=Decimal("20.00"),
+                checkout_session_id="oaics_e2e_test_1",
+                checkout_kind="custom",
+                refreshed_session=json.dumps(refreshed_obj),
+                session_refreshed=True,
+            )
+
+    orig_build = checkout_link_router.build_pipeline
+    checkout_link_router.build_pipeline = lambda: _Pipeline()
+    try:
+        with TestClient(create_app()) as app_client:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                tmp = Path(tmpdir)
+                session_in = tmp / "in_session.json"
+                out_file = tmp / "e2e_result.json"
+                saved_session = tmp / "e2e_session.json"
+                orig_session = {
+                    "user": {"email": "e2e@example.test"},
+                    "account": {"id": "acct-e2e"},
+                    "accessToken": "old-at",
+                    "sessionToken": "old-st",
+                }
+                session_in.write_text(json.dumps(orig_session), encoding="utf-8")
+
+                rc = studio_client_mod.main(
+                    [
+                        "e2e",
+                        "--session-file",
+                        str(session_in),
+                        "--country",
+                        "US",
+                        "--card-type",
+                        "gpt_plus",
+                        "--key",
+                        test_key,
+                        "--wait-timeout",
+                        "10",
+                        "-o",
+                        str(out_file),
+                        "--save-session",
+                        str(saved_session),
+                    ],
+                    http_client=app_client,
+                )
+                assert rc == 0
+                assert out_file.is_file()
+                summary = json.loads(out_file.read_text(encoding="utf-8"))
+                assert summary["ok"] is True
+                assert summary["checkoutUrl"] == "https://chatgpt.com/checkout/openai_llc/oaics_e2e_test_1"
+                assert summary["sessionRefreshed"] is True
+                assert summary["session"]["accessToken"] == "fresh-e2e-at"
+                assert summary["session"]["user"] == {"email": "e2e@example.test"}
+                assert saved_session.is_file()
+                assert json.loads(saved_session.read_text(encoding="utf-8"))["accessToken"] == "fresh-e2e-at"
+    finally:
+        checkout_link_router.build_pipeline = orig_build
+        cs_router._reset_runtime_state()
+        if orig_key is None:
+            os.environ.pop("CHECKOUT_SERVICE_KEY", None)
+        else:
+            os.environ["CHECKOUT_SERVICE_KEY"] = orig_key
