@@ -487,6 +487,7 @@ class CheckoutSession:
     checkout_kind: str = "custom"
     confirm_return_url: str = ""
     refreshed_session: Optional[str] = field(default=None, repr=False)
+    session_refreshed: bool = False
     team_context: Optional[Dict[str, Any]] = None
     billing: Optional[Dict[str, str]] = None
 
@@ -574,6 +575,7 @@ class ChatGPTClient:
     _browser_checks: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
     _refresh_outcome: str = field(default="not_attempted", repr=False)
     _refresh_status: int = field(default=0, repr=False)
+    session_refreshed: bool = field(default=False, repr=False)
     _managed_cookie_names: set[str] = field(default_factory=set, repr=False)
 
     def __post_init__(self) -> None:
@@ -857,6 +859,7 @@ class ChatGPTClient:
         self.account_id = jwt_account_id(token)
         self._merge_cookies()
         self._refresh_outcome = "ok"
+        self.session_refreshed = True
         logger.info("session 刷新成功，已同步 accessToken、账号请求头与 cookie")
         return True
 
@@ -1257,7 +1260,8 @@ class ChatGPTClient:
                         client_version=self.client_version, oai_session_id=self.oai_session_id,
                         customer_session_client_secret=str(payload.get("customer_session_client_secret") or ""),
                         checkout_kind="custom", confirm_return_url=confirm_return,
-                        refreshed_session=self.export_session(), team_context=team_context)
+                        refreshed_session=self.export_session(),
+                        session_refreshed=self.session_refreshed, team_context=team_context)
                     if terms["seat_quantity"] == 1:
                         # Upstream only publishes the one-seat offer after this
                         # seated read; without it the update below is rejected.
@@ -1362,6 +1366,7 @@ class ChatGPTClient:
                 checkout_kind="hosted" if hosted else "custom",
                 confirm_return_url="" if hosted else confirm_return,
                 refreshed_session=self.export_session(),
+                session_refreshed=self.session_refreshed,
                 team_context=team_context,
                 billing=dict(billing) if billing else None,
             )
@@ -1373,6 +1378,7 @@ class ChatGPTClient:
                     exc.detail["checkout_session_id"] = session_id
                 if checkout_recovery is not None:
                     checkout_recovery.refreshed_session = self.export_session()
+                    checkout_recovery.session_refreshed = self.session_refreshed
                     exc.checkout_recovery = checkout_recovery
             raise
         except Exception as exc:
@@ -1383,6 +1389,7 @@ class ChatGPTClient:
                 {"checkout_submitted": True, "checkout_session_id": session_id})
             if checkout_recovery is not None:
                 checkout_recovery.refreshed_session = self.export_session()
+                checkout_recovery.session_refreshed = self.session_refreshed
                 failure.checkout_recovery = checkout_recovery
             raise failure from exc
 

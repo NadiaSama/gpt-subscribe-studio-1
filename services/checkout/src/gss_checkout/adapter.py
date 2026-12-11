@@ -185,6 +185,7 @@ class UpstreamCheckoutAdapter(CheckoutAdapterBase):
             confirm_return_url=created.confirm_return_url or "",
             effective_proxy=used_proxy,
             refreshed_session=getattr(created, "refreshed_session", None),
+            session_refreshed=bool(getattr(created, "session_refreshed", False)),
             account_id=getattr(created, "account_id", None),
             team_context=getattr(created, "team_context", None),
         )
