@@ -417,6 +417,36 @@ def test_checkout_expired_deadline_skips_execution() -> None:
     assert called is False
 
 
+def test_subscription_active_error_code_mapping() -> None:
+    from types import SimpleNamespace
+    from gss_api.routers.orders import _from_domain
+    from gss_core.chatgpt import ChatGPTClient
+
+    # 1. 上游返回 "already paid" 时 chatgpt._raise 必须抛出 ErrorCode.SUBSCRIPTION_ACTIVE
+    client = ChatGPTClient.__new__(ChatGPTClient)
+    resp = SimpleNamespace(status_code=400, text='{"detail":"User has already paid for a subscription"}')
+    raised: DomainError | None = None
+    try:
+        client._raise(ErrorCode.CHECKOUT_UPSTREAM_ERROR, resp, "创建结账会话")
+    except DomainError as exc:
+        raised = exc
+    assert raised is not None
+    assert raised.code == ErrorCode.SUBSCRIPTION_ACTIVE
+
+    # 2. 经由 DomainError 或 _from_domain(HTTPException) 都能映射为 subscription_active
+    code_from_domain, msg_from_domain = cs_router._map_failure(raised)
+    assert code_from_domain == "subscription_active"
+    assert "已是付费订阅" in msg_from_domain
+
+    http_exc = _from_domain(raised)
+    code_from_http, _ = cs_router._map_failure(http_exc)
+    assert code_from_http == "subscription_active"
+
+    # 3. 即使文案不含任何英文/中文关键词，只要错误码是 SUBSCRIPTION_ACTIVE 也能准确映射
+    code_by_enum_only, _ = cs_router._map_failure(DomainError(ErrorCode.SUBSCRIPTION_ACTIVE, "custom message"))
+    assert code_by_enum_only == "subscription_active"
+
+
 if __name__ == "__main__":
     tests = [
         test_crypto_interop_with_node_redeem_agent,
@@ -430,6 +460,7 @@ if __name__ == "__main__":
         test_checkout_failure_code_mapping_and_callback_retry_same_ciphertext,
         test_checkout_callback_401_does_not_retry,
         test_checkout_expired_deadline_skips_execution,
+        test_subscription_active_error_code_mapping,
     ]
     for fn in tests:
         fn()

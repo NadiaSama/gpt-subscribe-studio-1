@@ -219,7 +219,21 @@ def _map_failure(exc: Exception) -> Tuple[str, str]:
     if any(k in lower for k in ("billing.stripe.com", "billing portal", "delinquent", "unpaid invoice", "账单门户", "欠费")):
         return "redirect_to_portal", safe_msg or "账号跳转至账单门户（可能存在未结清欠费）"
 
-    if any(k in lower for k in ("already subscribed", "active subscription", "already have", "已有订阅", "subscription_active")):
+    if (
+        err_code == str(ErrorCode.SUBSCRIPTION_ACTIVE)
+        or any(
+            k in lower
+            for k in (
+                "already subscribed",
+                "active subscription",
+                "already have",
+                "already paid",
+                "已有订阅",
+                "已是付费订阅",
+                "subscription_active",
+            )
+        )
+    ):
         return "subscription_active", safe_msg or "账号已有有效订阅"
 
     if any(k in lower for k in ("plan_unavailable", "plan not available", "套餐不可用", "找不到套餐")):
