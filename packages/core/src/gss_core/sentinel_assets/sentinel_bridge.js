@@ -423,7 +423,7 @@ function readIdentity(args) {
   for (const name of ["sec-ch-ua", "sec-ch-ua-full-version-list"]) {
     const brands = String(hints[name] || "").matchAll(/"([^"\r\n]+)"\s*;\s*v="([\d.]+)"/g);
     for (const match of brands) {
-      if (["chromium", "google chrome", "chrome"].includes(match[1].toLowerCase())
+      if (["chromium", "google chrome", "chrome", "microsoft edge"].includes(match[1].toLowerCase())
           && Number(match[2].split(".")[0]) !== transport.major) {
         throw transportError("Sentinel Client Hints conflict with the browser version");
       }

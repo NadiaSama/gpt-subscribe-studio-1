@@ -15,7 +15,7 @@ from .session_fingerprint import normalize_fingerprint
 
 DEFAULT_CHROME_BUILD = "150.0.7871.189"
 _BRAND = re.compile(r'"([^"\r\n]+)"\s*;\s*v="([\d.]+)"')
-_CHROMIUM = {"chromium", "google chrome", "chrome"}
+_CHROMIUM = {"chromium", "google chrome", "chrome", "microsoft edge"}
 
 
 def identity_error(reason: str, **detail: Any) -> DomainError:
@@ -34,9 +34,10 @@ def browser_transport(identity: dict[str, Any]) -> dict[str, Any]:
     hints = identity.get("client_hints") or {}
     if not isinstance(hints, dict) or any(character in ua for character in "\r\n"):
         raise identity_error("UA 或 Client Hints 格式异常")
-    if any(token in ua for token in ("Edg/", "EdgA/", "EdgiOS/", "OPR/")):
-        raise identity_error("当前传输仅支持 Chrome、Chromium 或 Firefox 身份")
+    if any(token in ua for token in ("EdgiOS/", "OPR/")):
+        raise identity_error("当前传输仅支持 Chrome、Chromium、Edge 或 Firefox 身份")
     chrome = re.search(r"(?:Chrome|Chromium)/(\d+)(?:\.\d+)*", ua)
+    edge = re.search(r"EdgA?/(\d+)(?:\.\d+)*", ua)
     firefox = re.search(r"Firefox/(\d+)(?:\.\d+)*", ua)
     declared: set[int] = set()
     for key in ("sec-ch-ua", "sec-ch-ua-full-version-list"):
@@ -50,6 +51,9 @@ def browser_transport(identity: dict[str, Any]) -> dict[str, Any]:
         declared.add(int(full.split(".", 1)[0]))
     if chrome:
         family, major = "chromium", int(chrome.group(1))
+        if edge and int(edge.group(1)) != major:
+            raise identity_error("UA 中 Chrome 与 Edge 主版本不一致", ua_major=major,
+                                 edge_major=int(edge.group(1)))
         if declared and declared != {major}:
             raise identity_error("UA 与 Client Hints 主版本不一致", ua_major=major,
                                  client_hint_majors=sorted(declared))
@@ -173,7 +177,9 @@ def browser_metadata(identity: dict[str, Any]) -> dict[str, Any]:
             raise identity_error("Client Hints 品牌列表格式异常")
     else:
         metadata["brands"] = [{"brand": "Chromium", "version": str(transport["major"])}]
-        if "Chrome/" in ua:
+        if re.search(r"EdgA?/", ua):
+            metadata["brands"].append({"brand": "Microsoft Edge", "version": str(transport["major"])})
+        elif "Chrome/" in ua:
             metadata["brands"].append({"brand": "Google Chrome", "version": str(transport["major"])})
     if "sec-ch-ua-full-version-list" in hints:
         metadata["fullVersionList"] = _brands(hints["sec-ch-ua-full-version-list"])
@@ -229,7 +235,7 @@ def clamp_chromium_major(identity: dict[str, Any]) -> dict[str, Any]:
             major = int(re.sub(r"\D+", "", fallback))
     if major == recorded_major:
         return identity
-    identity["ua"] = re.sub(r"(Chrome|Chromium)/[\d.]+", lambda m: f"{m.group(1)}/{major}.0.0.0", ua)
+    identity["ua"] = re.sub(r"(Chrome|Chromium|EdgA?)/[\d.]+", lambda m: f"{m.group(1)}/{major}.0.0.0", ua)
     hints = dict(identity.get("client_hints") or {})
     for key in ("sec-ch-ua", "sec-ch-ua-full-version-list"):
         if key in hints:
@@ -274,9 +280,10 @@ def complete_browser_identity(recorded: dict[str, Any], defaults: dict[str, Any]
     if "client_hints" not in result:
         if transport["family"] == "chromium":
             major = transport["major"]
+            brand = "Microsoft Edge" if re.search(r"EdgA?/", ua) else "Google Chrome"
             result["client_hints"] = {
-                "sec-ch-ua": f'"Google Chrome";v="{major}", "Chromium";v="{major}", "Not(A:Brand";v="24"',
-                "sec-ch-ua-mobile": "?0", "sec-ch-ua-platform": f'"{label}"',
+                "sec-ch-ua": f'"{brand}";v="{major}", "Chromium";v="{major}", "Not(A:Brand";v="24"',
+                "sec-ch-ua-mobile": "?1" if "Mobile" in ua else "?0", "sec-ch-ua-platform": f'"{label}"',
             }
         else:
             result["client_hints"] = {}

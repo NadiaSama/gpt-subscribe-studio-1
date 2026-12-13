@@ -487,7 +487,7 @@ class DeviceProfile:
     def browser_family(self) -> str:
         if "Firefox/" in self.ua:
             return "Firefox"
-        if "Edg/" in self.ua:
+        if "Edg/" in self.ua or "EdgA/" in self.ua:
             return "Edge"
         if "Chrome/" in self.ua or "Chromium/" in self.ua:
             return "Chrome"

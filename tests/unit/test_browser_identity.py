@@ -41,6 +41,8 @@ def isolated_identity(tmp_path, monkeypatch):
 @pytest.mark.parametrize(("ua", "target"), [
     (UA, "chrome150"),
     ("Mozilla/5.0 Chrome/133.0.0.0 Safari/537.36", "chrome133a"),
+    ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36 Edg/150.0.0.0", "chrome150"),
+    ("Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/146.0.0.0 Mobile Safari/537.36 EdgA/146.0.0.0", "chrome146"),
     ("Mozilla/5.0 Firefox/147.0", "firefox147"),
 ])
 def test_transport_is_derived_from_recorded_browser(ua, target):
@@ -182,3 +184,27 @@ def test_refresh_does_not_relabel_identity_failure_as_expired_session(monkeypatc
         client.refresh_session()
     assert error.value.code == ErrorCode.CHECKOUT_UPSTREAM_ERROR
     assert error.value.detail["stage"] == "browser_identity"
+
+
+def test_edge_identity_completes_hints_clamps_major_and_validates_conflicts():
+    edge_ua_159 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0"
+    completed = complete_browser_identity({"ua": edge_ua_159, "locale": "en-US"}, {"ua": UA})
+    assert "Chrome/150.0.0.0" in completed["ua"]
+    assert "Edg/150.0.0.0" in completed["ua"]
+    assert '"Microsoft Edge";v="150"' in completed["client_hints"]["sec-ch-ua"]
+    assert browser_transport(completed) == {"family": "chromium", "major": 150, "impersonate": "chrome150"}
+    metadata = browser_metadata({"ua": completed["ua"]})
+    assert {"brand": "Microsoft Edge", "version": "150"} in metadata["brands"]
+
+    with pytest.raises(DomainError) as conflict:
+        browser_transport({
+            "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/150.0.0.0 Safari/537.36 Edg/149.0.0.0",
+        })
+    assert conflict.value.detail["stage"] == "browser_identity"
+
+    with pytest.raises(DomainError) as hint_conflict:
+        browser_transport({
+            "ua": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/150.0.0.0 Safari/537.36 Edg/150.0.0.0",
+            "client_hints": {"sec-ch-ua": '"Microsoft Edge";v="149", "Chromium";v="150"'},
+        })
+    assert hint_conflict.value.detail["stage"] == "browser_identity"
