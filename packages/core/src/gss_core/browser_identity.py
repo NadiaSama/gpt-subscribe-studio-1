@@ -212,7 +212,7 @@ def clamp_chromium_major(identity: dict[str, Any]) -> dict[str, Any]:
     if ff_match:
         recorded_major = int(ff_match.group(1))
         target = f"firefox{recorded_major}"
-        if permissive_mode() and not _native_available(target):
+        if not _native_available(target):
             fallback = nearest_transport(target)
             if fallback:
                 major = int(re.sub(r"\D+", "", fallback))

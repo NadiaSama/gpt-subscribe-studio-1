@@ -208,3 +208,16 @@ def test_edge_identity_completes_hints_clamps_major_and_validates_conflicts():
             "client_hints": {"sec-ch-ua": '"Microsoft Edge";v="149", "Chromium";v="150"'},
         })
     assert hint_conflict.value.detail["stage"] == "browser_identity"
+
+
+def test_firefox_identity_clamps_unsupported_major_in_strict_mode(monkeypatch):
+    monkeypatch.setattr("gss_core.browser_identity._PERMISSIVE", False)
+    ff_ua_162 = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:162.0) Gecko/20100101 Firefox/162.0"
+    completed = complete_browser_identity({"ua": ff_ua_162, "locale": "en-US"}, {"ua": UA})
+    transport = browser_transport(completed)
+    assert transport["family"] == "firefox"
+    assert transport["major"] <= 147
+    assert f"rv:{transport['major']}.0" in completed["ua"]
+    assert f"Firefox/{transport['major']}.0" in completed["ua"]
+    assert completed["client_hints"] == {}
+    assert validate_transport(transport["impersonate"]) == transport["impersonate"]
