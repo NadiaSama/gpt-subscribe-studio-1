@@ -15,6 +15,7 @@ from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 COOKIE = "__Host-gss_session"
 SESSION_SECONDS = 12 * 60 * 60
+PUBLIC_ROUTES = {("POST", "/checkout"), ("GET", "/health"), ("HEAD", "/health")}
 
 
 class TestAccessMiddleware(BaseHTTPMiddleware):
@@ -61,6 +62,9 @@ class TestAccessMiddleware(BaseHTTPMiddleware):
         )
 
     async def dispatch(self, request, call_next):
+        # 给 Redeem Worker 用：/checkout 靠 CHECKOUT_SERVICE_KEY 加密鉴权，/health 只回状态，不走访问密码
+        if (request.method, request.url.path) in PUBLIC_ROUTES:
+            return await call_next(request)
         if request.method not in {"GET", "HEAD", "OPTIONS"}:
             origin = request.headers.get("origin")
             if origin and not self._same_origin(origin, request):
