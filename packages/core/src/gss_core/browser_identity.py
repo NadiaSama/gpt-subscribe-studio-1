@@ -229,7 +229,7 @@ def clamp_chromium_major(identity: dict[str, Any]) -> dict[str, Any]:
     if recorded_major > MAX_TLS_CHROME_MAJOR:
         major = MAX_TLS_CHROME_MAJOR
     target = "chrome133a" if major == 133 else f"chrome{major}"
-    if permissive_mode() and not _native_available(target):
+    if not _native_available(target):
         fallback = nearest_transport(target)
         if fallback:
             major = int(re.sub(r"\D+", "", fallback))

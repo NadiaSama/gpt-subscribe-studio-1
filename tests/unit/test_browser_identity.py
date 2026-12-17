@@ -221,3 +221,18 @@ def test_firefox_identity_clamps_unsupported_major_in_strict_mode(monkeypatch):
     assert f"Firefox/{transport['major']}.0" in completed["ua"]
     assert completed["client_hints"] == {}
     assert validate_transport(transport["impersonate"]) == transport["impersonate"]
+
+
+def test_chromium_gap_major_clamps_in_strict_mode(monkeypatch):
+    monkeypatch.setattr("gss_core.browser_identity._PERMISSIVE", False)
+    sogou_ua_138 = (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+        "(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36 SE 2.X MetaSr 1.0"
+    )
+    completed = complete_browser_identity({"ua": sogou_ua_138, "locale": "zh-CN"}, {"ua": UA})
+    transport = browser_transport(completed)
+    assert transport["family"] == "chromium"
+    assert transport["major"] <= 138
+    assert f"Chrome/{transport['major']}.0.0.0" in completed["ua"]
+    assert f'v="{transport["major"]}"' in completed["client_hints"]["sec-ch-ua"]
+    assert validate_transport(transport["impersonate"]) == transport["impersonate"]
